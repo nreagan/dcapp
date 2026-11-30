@@ -14,6 +14,7 @@
 #include "pl.h"
 #include "pl_camera_ext.h"
 #include "pl_graphics_ext.h"
+#include "pl_memory.h"
 #include "pl_planet_ext.h"
 #include "pl_starter_ext.h"
 #include "utils/log.h"
@@ -114,6 +115,9 @@ struct DcAppDrawContext {
     dcDrawList3D **sb_draw_list_3d_pool;
     int draw_list_2d_index;
     int draw_list_3d_index;
+
+    // per-frame scratch memory, released at the next begin
+    plTempAllocator frame_allocator;
 };
 
 //~ extension interfaces
@@ -190,6 +194,7 @@ static DcAppVec2 _planet_image_size_meters(DcAppDrawContext *ctx, DcAppTextureId
 static void _planet_draw_image_label(DcAppDrawContext *ctx, DcAppDrawPlanetViewHandle draw_view, DcAppTextureId texture_id, DcAppVec2 position, DcAppVec2 size, float rotation_degrees, DcAppVec4 tint);
 static void _planet_draw_text_label(DcAppDrawContext *ctx, DcAppDrawPlanetViewHandle draw_view, DcAppVec2 position, const char *text, float size, DcAppVec4 color);
 static void _draw_planet_polygon_geodetic_enabled(
+    DcAppDrawContext *ctx,
     DcAppDrawPlanetViewHandle draw_view,
     const DcAppVec3d *points,
     uint32_t point_count,
@@ -200,8 +205,8 @@ static void _draw_planet_polygon_geodetic_enabled(
     uint32_t fill_color,
     bool fill_enabled);
 static _DcAppResolvedGeojsonStyle _planet_geojson_style(const DcGeojsonFeature *feature, DcAppPlanetGeojsonStyle fallback);
-static plVec3 *_planet_geojson_points(DcAppPlanetHandle planet, const DcGeojsonCoordArray *coordinates, double height_above_terrain);
-static void _planet_draw_geojson_feature(DcAppDrawPlanetViewHandle draw_view, const DcGeojsonFeature *feature, _DcAppResolvedGeojsonStyle style);
+static plVec3 *_planet_geojson_points(DcAppDrawContext *ctx, DcAppPlanetHandle planet, const DcGeojsonCoordArray *coordinates, double height_above_terrain);
+static void _planet_draw_geojson_feature(DcAppDrawContext *ctx, DcAppDrawPlanetViewHandle draw_view, const DcGeojsonFeature *feature, _DcAppResolvedGeojsonStyle style);
 
 //~ api tables
 
@@ -361,7 +366,13 @@ void dc_app_draw_context_destroy(DcAppDrawContext *ctx) {
     sbfree(ctx->sb_planet_container_stack);
     sbfree(ctx->sb_scope_stack);
     sbfree(ctx->sb_container_stack);
+    pl_temp_allocator_free(&ctx->frame_allocator);
     PL_FREE(ctx);
+}
+
+void *dc_app_draw_frame_alloc(DcAppDrawContext *ctx, size_t size) {
+    if (!ctx || size == 0) return NULL;
+    return pl_temp_allocator_alloc(&ctx->frame_allocator, size);
 }
 
 void dc_app_draw_context_begin(DcAppDrawContext *ctx, DcAppDrawFrameInput input) {
@@ -381,6 +392,7 @@ void dc_app_draw_context_begin(DcAppDrawContext *ctx, DcAppDrawFrameInput input)
     }
 
     //- reset frame storage
+    pl_temp_allocator_reset(&ctx->frame_allocator);
     sbclear(ctx->sb_draw_batches);
     sbclear(ctx->stencil.sb_frames);
     sbclear(ctx->sb_planet_views);
@@ -927,7 +939,6 @@ void dc_app_mouse_polygon_ex(DcAppDrawContext *ctx, const char *id, const DcAppV
     if (!resolved) return;
 
     bool inside = _mouse_point_in_polygon((plVec2){ctx->screen_mouse.x, ctx->screen_mouse.y}, resolved, point_count);
-    PL_FREE(resolved);
 
     if (inside) {
         _mouse_register(ctx, mouse_id);
@@ -1078,7 +1089,6 @@ void dc_app_draw_polyline_ex(DcAppDrawContext *ctx, const DcAppVec2 *points, uin
                                                                                    .fThickness = stroke.width * DCAPP_LINE_WIDTH_FACTOR,
                                                                                    .uDashPattern = stroke.pattern,
                                                                                });
-    PL_FREE(draw_points);
 }
 
 void dc_app_draw_triangles_filled_ex(DcAppDrawContext *ctx, const DcAppVec2 *points, uint32_t point_count, DcAppVec4 color, DcAppVec2 position, DcAppPlacement placement, DcAppDrawResult *result) {
@@ -1092,7 +1102,6 @@ void dc_app_draw_triangles_filled_ex(DcAppDrawContext *ctx, const DcAppVec2 *poi
     _ext_dc_draw->add_triangles_filled(_draw_batch_get_2d(ctx), draw_points, point_count / 3, (dcDrawSolidOptions){
                                                                                                   .uColor = PL_COLOR_32_RGBA(color.r, color.g, color.b, color.a),
                                                                                               });
-    PL_FREE(draw_points);
 }
 
 void dc_app_draw_polygon_ex(DcAppDrawContext *ctx, const DcAppVec2 *points, uint32_t point_count, DcAppStroke stroke, DcAppVec2 position, DcAppPlacement placement, DcAppDrawResult *result) {
@@ -1121,7 +1130,6 @@ void dc_app_draw_rounded_polygon_ex(DcAppDrawContext *ctx, const DcAppVec2 *poin
     } else {
         _ext_dc_draw->add_polygon(layer, draw_points, point_count, line_opts);
     }
-    PL_FREE(draw_points);
 }
 
 void dc_app_draw_rounded_convex_polygon_filled_ex(DcAppDrawContext *ctx, const DcAppVec2 *points, uint32_t point_count, float corner_radius, DcAppVec4 color, DcAppVec2 position, DcAppPlacement placement, DcAppDrawResult *result) {
@@ -1141,7 +1149,6 @@ void dc_app_draw_rounded_convex_polygon_filled_ex(DcAppDrawContext *ctx, const D
                                                                                      .uColor = PL_COLOR_32_RGBA(color.r, color.g, color.b, color.a),
                                                                                  });
     }
-    PL_FREE(draw_points);
 }
 
 void dc_app_draw_quad_ex(DcAppDrawContext *ctx, DcAppVec2 p0, DcAppVec2 p1, DcAppVec2 p2, DcAppVec2 p3, DcAppStroke stroke, DcAppVec2 position, DcAppPlacement placement, DcAppDrawResult *result) {
@@ -1552,7 +1559,6 @@ void dc_app_draw_planet_line_local(DcAppDrawContext *ctx, const DcAppVec2 *point
         stroke.width,
         PL_COLOR_32_RGBA(stroke.color.r, stroke.color.g, stroke.color.b, stroke.color.a),
         stroke.pattern);
-    PL_FREE(cartesian);
 }
 
 void dc_app_draw_planet_polygon_local(DcAppDrawContext *ctx, const DcAppVec2 *points, uint32_t point_count, DcAppStroke stroke) {
@@ -1595,7 +1601,6 @@ void dc_app_draw_planet_text_local(DcAppDrawContext *ctx, DcAppVec2 position, co
         text,
         size * (float)fabs(frame->scale),
         color);
-    PL_FREE(cartesian);
 }
 
 void dc_app_draw_planet_polygon_local_enabled(
@@ -1619,7 +1624,6 @@ void dc_app_draw_planet_polygon_local_enabled(
         dc_app_draw_planet_convex_polygon_filled(view, cartesian, point_count, fill_color);
     if (line_enabled)
         dc_app_draw_planet_polygon(view, cartesian, point_count, line_width, line_color, line_pattern);
-    PL_FREE(cartesian);
 }
 
 //- planet overlays
@@ -1645,7 +1649,6 @@ void dc_app_draw_planet_sphere_cartesian(DcAppDrawContext *ctx, DcAppDrawPlanetV
 }
 
 void dc_app_draw_planet_line_geodetic(DcAppDrawContext *ctx, DcAppDrawPlanetViewHandle draw_view, const DcAppVec3d *points, uint32_t point_count, DcAppStroke stroke) {
-    (void)ctx;
     if (!draw_view || !points || point_count < 2) return;
 
     DcAppPlanetHandle planet = dc_app_planet_view_planet(draw_view->view);
@@ -1653,7 +1656,7 @@ void dc_app_draw_planet_line_geodetic(DcAppDrawContext *ctx, DcAppDrawPlanetView
     const DcGeoCrsCartesian *cartesian_crs = dc_app_planet_cartesian_crs(planet);
     if (!geodetic_crs || !cartesian_crs) return;
 
-    plVec3 *cartesian = (plVec3 *)PL_ALLOC(sizeof(plVec3) * point_count);
+    plVec3 *cartesian = (plVec3 *)dc_app_draw_frame_alloc(ctx, sizeof(plVec3) * point_count);
     if (!cartesian) return;
 
     for (uint32_t i = 0; i < point_count; i++) {
@@ -1670,14 +1673,12 @@ void dc_app_draw_planet_line_geodetic(DcAppDrawContext *ctx, DcAppDrawPlanetView
         stroke.width,
         PL_COLOR_32_RGBA(stroke.color.r, stroke.color.g, stroke.color.b, stroke.color.a),
         stroke.pattern);
-    PL_FREE(cartesian);
 }
 
 void dc_app_draw_planet_line_cartesian(DcAppDrawContext *ctx, DcAppDrawPlanetViewHandle draw_view, const DcAppVec3d *points, uint32_t point_count, DcAppStroke stroke) {
-    (void)ctx;
     if (!draw_view || !points || point_count < 2) return;
 
-    plVec3 *cartesian = (plVec3 *)PL_ALLOC(sizeof(plVec3) * point_count);
+    plVec3 *cartesian = (plVec3 *)dc_app_draw_frame_alloc(ctx, sizeof(plVec3) * point_count);
     if (!cartesian) return;
 
     for (uint32_t i = 0; i < point_count; i++) {
@@ -1691,12 +1692,11 @@ void dc_app_draw_planet_line_cartesian(DcAppDrawContext *ctx, DcAppDrawPlanetVie
         stroke.width,
         PL_COLOR_32_RGBA(stroke.color.r, stroke.color.g, stroke.color.b, stroke.color.a),
         stroke.pattern);
-    PL_FREE(cartesian);
 }
 
 void dc_app_draw_planet_polygon_geodetic(DcAppDrawContext *ctx, DcAppDrawPlanetViewHandle draw_view, const DcAppVec3d *points, uint32_t point_count, DcAppStroke stroke) {
-    (void)ctx;
     _draw_planet_polygon_geodetic_enabled(
+        ctx,
         draw_view,
         points,
         point_count,
@@ -1709,8 +1709,8 @@ void dc_app_draw_planet_polygon_geodetic(DcAppDrawContext *ctx, DcAppDrawPlanetV
 }
 
 void dc_app_draw_planet_convex_polygon_filled_geodetic(DcAppDrawContext *ctx, DcAppDrawPlanetViewHandle draw_view, const DcAppVec3d *points, uint32_t point_count, DcAppVec4 color) {
-    (void)ctx;
     _draw_planet_polygon_geodetic_enabled(
+        ctx,
         draw_view,
         points,
         point_count,
@@ -1723,8 +1723,8 @@ void dc_app_draw_planet_convex_polygon_filled_geodetic(DcAppDrawContext *ctx, Dc
 }
 
 void dc_app_draw_planet_polygon_cartesian(DcAppDrawContext *ctx, DcAppDrawPlanetViewHandle draw_view, const DcAppVec3d *points, uint32_t point_count, DcAppStroke stroke) {
-    (void)ctx;
     dc_app_draw_planet_polygon_cartesian_enabled(
+        ctx,
         draw_view,
         points,
         point_count,
@@ -1737,8 +1737,8 @@ void dc_app_draw_planet_polygon_cartesian(DcAppDrawContext *ctx, DcAppDrawPlanet
 }
 
 void dc_app_draw_planet_convex_polygon_filled_cartesian(DcAppDrawContext *ctx, DcAppDrawPlanetViewHandle draw_view, const DcAppVec3d *points, uint32_t point_count, DcAppVec4 color) {
-    (void)ctx;
     dc_app_draw_planet_polygon_cartesian_enabled(
+        ctx,
         draw_view,
         points,
         point_count,
@@ -1751,6 +1751,7 @@ void dc_app_draw_planet_convex_polygon_filled_cartesian(DcAppDrawContext *ctx, D
 }
 
 void dc_app_draw_planet_polygon_cartesian_enabled(
+    DcAppDrawContext *ctx,
     DcAppDrawPlanetViewHandle draw_view,
     const DcAppVec3d *points,
     uint32_t point_count,
@@ -1762,7 +1763,7 @@ void dc_app_draw_planet_polygon_cartesian_enabled(
     bool fill_enabled) {
     if (!draw_view || !points || point_count < 3) return;
 
-    plVec3 *cartesian = (plVec3 *)PL_ALLOC(sizeof(plVec3) * point_count);
+    plVec3 *cartesian = (plVec3 *)dc_app_draw_frame_alloc(ctx, sizeof(plVec3) * point_count);
     if (!cartesian) return;
 
     for (uint32_t i = 0; i < point_count; i++) {
@@ -1774,7 +1775,6 @@ void dc_app_draw_planet_polygon_cartesian_enabled(
         dc_app_draw_planet_convex_polygon_filled(view, cartesian, point_count, fill_color);
     if (line_enabled)
         dc_app_draw_planet_polygon(view, cartesian, point_count, line_width, line_color, line_pattern);
-    PL_FREE(cartesian);
 }
 
 void dc_app_draw_planet_image_geodetic(DcAppDrawContext *ctx, DcAppDrawPlanetViewHandle draw_view, double lat, double lon, double height, DcAppTextureId texture_id, DcAppVec2 size, float rotation_degrees, float yaw_degrees, bool yaw_enabled, DcAppVec4 tint) {
@@ -1957,7 +1957,7 @@ void dc_app_draw_planet_geojson(DcAppDrawContext *ctx, DcAppDrawPlanetViewHandle
     uint32_t feature_count = dc_geojson_feature_count(geojson_data);
     for (uint32_t i = 0; i < feature_count; i++) {
         const DcGeojsonFeature *feature = dc_geojson_feature(geojson_data, i);
-        if (feature) _planet_draw_geojson_feature(draw_view, feature, _planet_geojson_style(feature, style));
+        if (feature) _planet_draw_geojson_feature(ctx, draw_view, feature, _planet_geojson_style(feature, style));
     }
 }
 
@@ -1969,7 +1969,7 @@ static plVec2 *_alloc_resolved_points(DcAppDrawContext *ctx, const DcAppVec2 *po
     if (!ctx || !points || point_count == 0 || point_count > DCAPP_DRAW_POINT_COUNT_MAX) return NULL;
     if ((size_t)point_count > ((size_t)-1) / sizeof(plVec2)) return NULL;
 
-    plVec2 *draw_points = PL_ALLOC(sizeof(plVec2) * point_count);
+    plVec2 *draw_points = dc_app_draw_frame_alloc(ctx, sizeof(plVec2) * point_count);
     if (!draw_points) return NULL;
 
     dc_app_draw_resolve_points(ctx, points, point_count, position, placement, draw_points, out_area);
@@ -2301,6 +2301,7 @@ static bool _resolve_texture_id(DcAppDrawContext *ctx, DcAppTextureId texture_id
 //- planet geometry
 
 static void _draw_planet_polygon_geodetic_enabled(
+    DcAppDrawContext *ctx,
     DcAppDrawPlanetViewHandle draw_view,
     const DcAppVec3d *points,
     uint32_t point_count,
@@ -2317,7 +2318,7 @@ static void _draw_planet_polygon_geodetic_enabled(
     const DcGeoCrsCartesian *cartesian_crs = dc_app_planet_cartesian_crs(planet);
     if (!geodetic_crs || !cartesian_crs) return;
 
-    plVec3 *cartesian = (plVec3 *)PL_ALLOC(sizeof(plVec3) * point_count);
+    plVec3 *cartesian = (plVec3 *)dc_app_draw_frame_alloc(ctx, sizeof(plVec3) * point_count);
     if (!cartesian) return;
 
     for (uint32_t i = 0; i < point_count; i++) {
@@ -2332,7 +2333,6 @@ static void _draw_planet_polygon_geodetic_enabled(
         dc_app_draw_planet_convex_polygon_filled(view, cartesian, point_count, fill_color);
     if (line_enabled)
         dc_app_draw_planet_polygon(view, cartesian, point_count, line_width, line_color, line_pattern);
-    PL_FREE(cartesian);
 }
 
 static _DcAppResolvedGeojsonStyle _planet_geojson_style(const DcGeojsonFeature *feature, DcAppPlanetGeojsonStyle fallback) {
@@ -2375,14 +2375,14 @@ static _DcAppResolvedGeojsonStyle _planet_geojson_style(const DcGeojsonFeature *
     return style;
 }
 
-static plVec3 *_planet_geojson_points(DcAppPlanetHandle planet, const DcGeojsonCoordArray *coordinates, double height_above_terrain) {
+static plVec3 *_planet_geojson_points(DcAppDrawContext *ctx, DcAppPlanetHandle planet, const DcGeojsonCoordArray *coordinates, double height_above_terrain) {
     if (!planet || !coordinates || coordinates->count == 0) return NULL;
 
     const DcGeoCrsGeodetic *geodetic_crs = dc_app_planet_geodetic_crs(planet);
     const DcGeoCrsCartesian *cartesian_crs = dc_app_planet_cartesian_crs(planet);
     if (!geodetic_crs || !cartesian_crs) return NULL;
 
-    plVec3 *points = (plVec3 *)PL_ALLOC(sizeof(plVec3) * coordinates->count);
+    plVec3 *points = (plVec3 *)dc_app_draw_frame_alloc(ctx, sizeof(plVec3) * coordinates->count);
     if (!points) return NULL;
 
     for (uint32_t i = 0; i < coordinates->count; i++) {
@@ -2399,7 +2399,7 @@ static plVec3 *_planet_geojson_points(DcAppPlanetHandle planet, const DcGeojsonC
     return points;
 }
 
-static void _planet_draw_geojson_feature(DcAppDrawPlanetViewHandle draw_view, const DcGeojsonFeature *feature, _DcAppResolvedGeojsonStyle style) {
+static void _planet_draw_geojson_feature(DcAppDrawContext *ctx, DcAppDrawPlanetViewHandle draw_view, const DcGeojsonFeature *feature, _DcAppResolvedGeojsonStyle style) {
     DcAppPlanetHandle planet = dc_app_planet_view_planet(draw_view->view);
     plPlanetView *view = dc_app_planet_view_pl(draw_view->view);
     if (!planet || !view || !feature) return;
@@ -2429,10 +2429,9 @@ static void _planet_draw_geojson_feature(DcAppDrawPlanetViewHandle draw_view, co
 
         case DC_GEOJSON_FEATURE_LINE_STRING: {
             const DcGeojsonCoordArray *coordinates = &feature->geom.line_string;
-            plVec3 *points = _planet_geojson_points(planet, coordinates, style.height_above_terrain);
+            plVec3 *points = _planet_geojson_points(ctx, planet, coordinates, style.height_above_terrain);
             if (points) {
                 dc_app_draw_planet_line(view, points, coordinates->count, style.line_width, line_color, 0);
-                PL_FREE(points);
             }
             break;
         }
@@ -2440,10 +2439,9 @@ static void _planet_draw_geojson_feature(DcAppDrawPlanetViewHandle draw_view, co
         case DC_GEOJSON_FEATURE_MULTI_LINE_STRING:
             for (uint32_t i = 0; i < feature->geom.multi_line_string.count; i++) {
                 const DcGeojsonCoordArray *coordinates = &feature->geom.multi_line_string.line_strings[i];
-                plVec3 *points = _planet_geojson_points(planet, coordinates, style.height_above_terrain);
+                plVec3 *points = _planet_geojson_points(ctx, planet, coordinates, style.height_above_terrain);
                 if (points) {
                     dc_app_draw_planet_line(view, points, coordinates->count, style.line_width, line_color, 0);
-                    PL_FREE(points);
                 }
             }
             break;
@@ -2451,11 +2449,10 @@ static void _planet_draw_geojson_feature(DcAppDrawPlanetViewHandle draw_view, co
         case DC_GEOJSON_FEATURE_POLYGON: {
             if (feature->geom.polygon.ring_count == 0) break;
             const DcGeojsonCoordArray *coordinates = &feature->geom.polygon.rings[0];
-            plVec3 *points = _planet_geojson_points(planet, coordinates, style.height_above_terrain);
+            plVec3 *points = _planet_geojson_points(ctx, planet, coordinates, style.height_above_terrain);
             if (points) {
                 if (style.fill_enabled) dc_app_draw_planet_convex_polygon_filled(view, points, coordinates->count, fill_color);
                 if (style.line_enabled) dc_app_draw_planet_polygon(view, points, coordinates->count, style.line_width, line_color, 0);
-                PL_FREE(points);
             }
             break;
         }
@@ -2465,18 +2462,17 @@ static void _planet_draw_geojson_feature(DcAppDrawPlanetViewHandle draw_view, co
                 const DcGeojsonPolygon *polygon = &feature->geom.multi_polygon.polygons[i];
                 if (polygon->ring_count == 0) continue;
                 const DcGeojsonCoordArray *coordinates = &polygon->rings[0];
-                plVec3 *points = _planet_geojson_points(planet, coordinates, style.height_above_terrain);
+                plVec3 *points = _planet_geojson_points(ctx, planet, coordinates, style.height_above_terrain);
                 if (points) {
                     if (style.fill_enabled) dc_app_draw_planet_convex_polygon_filled(view, points, coordinates->count, fill_color);
                     if (style.line_enabled) dc_app_draw_planet_polygon(view, points, coordinates->count, style.line_width, line_color, 0);
-                    PL_FREE(points);
                 }
             }
             break;
 
         case DC_GEOJSON_FEATURE_GEOMETRY_COLLECTION:
             for (uint32_t i = 0; i < feature->geom.geometry_collection.count; i++) {
-                _planet_draw_geojson_feature(draw_view, &feature->geom.geometry_collection.features[i], style);
+                _planet_draw_geojson_feature(ctx, draw_view, &feature->geom.geometry_collection.features[i], style);
             }
             break;
 
@@ -2639,7 +2635,7 @@ static plVec3 *_planet_container_transform_points(DcAppDrawContext *ctx, const D
     _DcAppPlanetContainerFrame *frame = _planet_container_frame(ctx);
     if (!frame || !points || point_count == 0) return NULL;
 
-    plVec3 *cartesian = (plVec3 *)PL_ALLOC(sizeof(plVec3) * point_count);
+    plVec3 *cartesian = (plVec3 *)dc_app_draw_frame_alloc(ctx, sizeof(plVec3) * point_count);
     if (!cartesian) return NULL;
 
     // wrap local tangent-plane meters onto the sphere by arc length

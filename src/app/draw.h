@@ -45,6 +45,8 @@ DcAppDrawContext *dc_app_draw_context_create(dcFont *default_font, struct DcAppT
 void dc_app_draw_context_destroy(DcAppDrawContext *draw_ctx);
 // pressed and released edges are derived from raw frame input
 void dc_app_draw_context_begin(DcAppDrawContext *draw_ctx, DcAppDrawFrameInput input);
+// scratch memory valid until the next dc_app_draw_context_begin
+void *dc_app_draw_frame_alloc(DcAppDrawContext *draw_ctx, size_t size);
 void dc_app_draw_context_end(DcAppDrawContext *draw_ctx);
 void dc_app_draw_context_submit(DcAppDrawContext *draw_ctx, plRenderEncoder *encoder);
 // publishes registered targets for the next draw pass

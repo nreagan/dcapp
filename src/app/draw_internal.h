@@ -31,6 +31,7 @@ void dc_app_draw_planet_polygon_local_enabled(
     uint32_t fill_color,
     bool fill_enabled);
 void dc_app_draw_planet_polygon_cartesian_enabled(
+    DcAppDrawContext *draw_ctx,
     DcAppDrawPlanetViewHandle view,
     const DcAppVec3d *points,
     uint32_t point_count,

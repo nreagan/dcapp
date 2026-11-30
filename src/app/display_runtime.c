@@ -5002,7 +5002,7 @@ static void _render_planet_line(DcAppDrawContext *ctx, DcAppDisplayRuntimeContex
         lc[3] = node->planet_line.line_color.a != DC_APP_VARIABLE_REGISTRY_VALUE_INDEX_UNDEFINED ? (float)dc_app_variable_registry_get_value(renderer->lookup, node->planet_line.line_color.a)->value_double : 1.0f;
     }
     // convert to three dimensions
-    DcAppVec3d *pts3d = (DcAppVec3d *)malloc(sizeof(DcAppVec3d) * count);
+    DcAppVec3d *pts3d = (DcAppVec3d *)dc_app_draw_frame_alloc(ctx, sizeof(DcAppVec3d) * count);
     if (!pts3d) return;
 
     if (node->planet_line.is_dynamic) {
@@ -5045,7 +5045,6 @@ static void _render_planet_line(DcAppDrawContext *ctx, DcAppDisplayRuntimeContex
             .width = line_width,
             .pattern = node->planet_line.line_pattern == DC_APP_VARIABLE_REGISTRY_VALUE_INDEX_UNDEFINED ? 0 : (uint8_t)dc_app_variable_registry_get_value(renderer->lookup, node->planet_line.line_pattern)->value_integer,
         });
-    free(pts3d);
 }
 
 static void _render_planet_line_local(DcAppDrawContext *ctx, DcAppDisplayRuntimeContext *renderer, DcAppNode *node) {
@@ -5055,7 +5054,7 @@ static void _render_planet_line_local(DcAppDrawContext *ctx, DcAppDisplayRuntime
     uint32_t count = (uint32_t)sbcount(node->planet_line.sb_points_dynamic);
     if (count < 2) return;
 
-    DcAppVec2 *points = (DcAppVec2 *)malloc(sizeof(*points) * count);
+    DcAppVec2 *points = (DcAppVec2 *)dc_app_draw_frame_alloc(ctx, sizeof(*points) * count);
     if (!points) return;
 
     for (uint32_t i = 0; i < count; i++) {
@@ -5088,11 +5087,9 @@ static void _render_planet_line_local(DcAppDrawContext *ctx, DcAppDisplayRuntime
             .width = line_width,
             .pattern = node->planet_line.line_pattern == DC_APP_VARIABLE_REGISTRY_VALUE_INDEX_UNDEFINED ? 0 : (uint8_t)dc_app_variable_registry_get_value(renderer->lookup, node->planet_line.line_pattern)->value_integer,
         });
-    free(points);
 }
 
 static void _render_planet_polygon(DcAppDrawContext *ctx, DcAppDisplayRuntimeContext *renderer, DcAppNode *node, DcAppDrawPlanetViewHandle draw_view) {
-    (void)ctx;
     if (node->planet_polygon.enabled != DC_APP_VARIABLE_REGISTRY_VALUE_INDEX_UNDEFINED &&
         !dc_app_variable_registry_get_value(renderer->lookup, node->planet_polygon.enabled)->value_boolean) return;
 
@@ -5112,7 +5109,7 @@ static void _render_planet_polygon(DcAppDrawContext *ctx, DcAppDisplayRuntimeCon
                            : 1.0f;
 
     // convert to three dimensions
-    DcAppVec3d *pts3d = (DcAppVec3d *)malloc(sizeof(DcAppVec3d) * count);
+    DcAppVec3d *pts3d = (DcAppVec3d *)dc_app_draw_frame_alloc(ctx, sizeof(DcAppVec3d) * count);
     if (!pts3d) return;
 
     if (node->planet_polygon.is_dynamic) {
@@ -5168,6 +5165,7 @@ static void _render_planet_polygon(DcAppDrawContext *ctx, DcAppDisplayRuntimeCon
     }
 
     dc_app_draw_planet_polygon_cartesian_enabled(
+        ctx,
         draw_view,
         pts3d,
         count,
@@ -5177,7 +5175,6 @@ static void _render_planet_polygon(DcAppDrawContext *ctx, DcAppDisplayRuntimeCon
         line_enabled,
         PL_COLOR_32_RGBA(fill_color.r, fill_color.g, fill_color.b, fill_color.a),
         fill_enabled);
-    free(pts3d);
 }
 
 static void _render_planet_polygon_local(DcAppDrawContext *ctx, DcAppDisplayRuntimeContext *renderer, DcAppNode *node) {
@@ -5187,7 +5184,7 @@ static void _render_planet_polygon_local(DcAppDrawContext *ctx, DcAppDisplayRunt
     uint32_t count = (uint32_t)sbcount(node->planet_polygon.sb_points_dynamic);
     if (count < 3) return;
 
-    DcAppVec2 *points = (DcAppVec2 *)malloc(sizeof(*points) * count);
+    DcAppVec2 *points = (DcAppVec2 *)dc_app_draw_frame_alloc(ctx, sizeof(*points) * count);
     if (!points) return;
 
     for (uint32_t i = 0; i < count; i++) {
@@ -5230,7 +5227,6 @@ static void _render_planet_polygon_local(DcAppDrawContext *ctx, DcAppDisplayRunt
         line_enabled,
         PL_COLOR_32_RGBA(fill_color.r, fill_color.g, fill_color.b, fill_color.a),
         fill_enabled);
-    free(points);
 }
 
 static void _render_planet_sphere(DcAppDrawContext *ctx, DcAppDisplayRuntimeContext *renderer, DcAppNode *node, DcAppDrawPlanetViewHandle draw_view) {

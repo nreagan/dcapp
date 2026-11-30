@@ -37,6 +37,14 @@
 #define PL_JSON_IMPLEMENTATION
 #include "pl_json.h"
 
+#define PL_MEMORY_IMPLEMENTATION
+#include "pl_memory.h"
+
+#ifdef PL_USE_STB_SPRINTF
+#define STB_SPRINTF_IMPLEMENTATION
+#include "stb_sprintf.h"
+#endif
+
 #include "utils/log.h"
 
 #include <libxml/parser.h>
