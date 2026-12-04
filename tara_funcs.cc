@@ -1,4 +1,7 @@
 #include <string>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
 #include "TaraDraw/TaraDraw.hh"
 #include "PixelStream/curlLib.hh"
 #include "app_data.hh"
@@ -7,6 +10,44 @@ extern appdata AppData;
 
 extern void Idle(void);
 extern void Terminate(int);
+extern void UpdateDisplay(void);
+
+// bench: BENCH_FRAMES=N makes dcapp redraw on every pass with no refresh throttle, record N
+// frame-to-frame times, write them to BENCH_OUT and exit. The csv has the columns of the
+// dcapp-pl harness; begin and end are not measured here and stay 0.
+bool bench_enabled = getenv("BENCH_FRAMES") && atoi(getenv("BENCH_FRAMES")) > 0;
+
+static void bench_frame(void)
+{
+    static double *samples = 0x0;
+    static double last = 0;
+    static int count = -1, frames = 0;
+    struct timespec ts;
+
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    double now = ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
+
+    // the first frame only starts the clock
+    if (count < 0)
+    {
+        frames = atoi(getenv("BENCH_FRAMES"));
+        samples = (double *)calloc(frames, sizeof(double));
+    }
+    else samples[count] = now - last;
+    last = now;
+    if (++count < frames) return;
+
+    const char *path = getenv("BENCH_OUT") ? getenv("BENCH_OUT") : "bench.csv";
+    FILE *file = fopen(path, "w");
+    if (file)
+    {
+        fprintf(file, "frame,total_ms,begin_ms,end_ms\n");
+        for (int i = 0; i < frames; i++) fprintf(file, "%d,%.6f,0.000000,0.000000\n", i, samples[i]);
+        fclose(file);
+    }
+    else fprintf(stderr, "Could not write bench output '%s'\n", path);
+    Terminate(0);
+}
 
 extern void HandleMouseMotion(double, double);
 extern void HandleMousePress(double, double);
@@ -114,11 +155,15 @@ static void app_run(void)
     curlLibRun();
     AppData.toplevel->updateStreams(passnum);
 
+    // bench: run logic and redraw on every pass, as dcapp-pl does
+    if (bench_enabled) UpdateDisplay();
+
     if (tdNeedsRedraw(mywin.id))
     {
         AppData.toplevel->draw();
         SwapBuffers();
         AppData.last_update->restart();
+        if (bench_enabled) bench_frame();
     }
 }
 

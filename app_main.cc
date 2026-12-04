@@ -26,6 +26,7 @@
 
 #define MINIMUM_REFRESH 0.05 // 50 ms = 20 Hz
 
+extern bool bench_enabled;
 extern void mainloop(void);
 extern void UpdateDisplay(void);
 extern void SetNeedsRedraw(void);
@@ -99,7 +100,8 @@ void Idle(void)
     mytime->restart();
 
     // hibernate until the next period of time defined by MINIMUM_REFRESH to temporarily release the CPU
-    if (elapsed < MINIMUM_REFRESH) hibernate(MINIMUM_REFRESH - elapsed);
+    // (bench runs unthrottled)
+    if (!bench_enabled && elapsed < MINIMUM_REFRESH) hibernate(MINIMUM_REFRESH - elapsed);
 
     for (deviceitem = AppData.devicelist.begin(); deviceitem != AppData.devicelist.end(); deviceitem++)
     {
