@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<DCAPP>
+    <Window X="0" Y="0" Width="1920" Height="1080" ActiveDisplay="0">
+        <Panel DisplayIndex="0" BackgroundColor="0 0 0" VirtualWidth="1920" VirtualHeight="1080">
+        </Panel>
+    </Window>
+</DCAPP>

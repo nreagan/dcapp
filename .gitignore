@@ -5,3 +5,4 @@ bin_*
 *.o
 local/
 .vscode/
+bench/results/
