@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <sys/resource.h>
 #include "TaraDraw/TaraDraw.hh"
 #include "PixelStream/curlLib.hh"
 #include "app_data.hh"
@@ -14,8 +15,12 @@ extern void UpdateDisplay(void);
 
 // bench: BENCH_FRAMES=N makes dcapp redraw on every pass with no refresh throttle, record N
 // frame-to-frame times, write them to BENCH_OUT and exit. The csv has the columns of the
-// dcapp-pl harness; begin and end are not measured here and stay 0.
+// dcapp-pl harness; begin and end are not measured here and stay 0. A "# key=value" line above
+// the header holds the load time (entry to main until the first pass of the run loop) and the
+// peak resident memory; there is no graphics memory counter here.
 bool bench_enabled = getenv("BENCH_FRAMES") && atoi(getenv("BENCH_FRAMES")) > 0;
+double bench_load_start = 0; // set on entry to main, in ms
+static double bench_load_ms = -1;
 
 static void bench_frame(void)
 {
@@ -41,6 +46,18 @@ static void bench_frame(void)
     FILE *file = fopen(path, "w");
     if (file)
     {
+        // peak resident memory: kilobytes on linux, bytes on macos
+        struct rusage usage;
+        double peak_ram_mb = 0;
+        if (getrusage(RUSAGE_SELF, &usage) == 0)
+        {
+#ifdef __APPLE__
+            peak_ram_mb = usage.ru_maxrss / (1024.0 * 1024.0);
+#else
+            peak_ram_mb = usage.ru_maxrss / 1024.0;
+#endif
+        }
+        fprintf(file, "# load_ms=%.1f peak_ram_mb=%.1f\n", bench_load_ms, peak_ram_mb);
         fprintf(file, "frame,total_ms,begin_ms,end_ms\n");
         for (int i = 0; i < frames; i++) fprintf(file, "%d,%.6f,0.000000,0.000000\n", i, samples[i]);
         fclose(file);
@@ -143,6 +160,14 @@ static void app_run(void)
     static unsigned passnum = 0;
     tdPosition pos;
     std::list<PixelStreamItem *>::iterator psitem;
+
+    // bench: the first pass ends the load time
+    if (bench_enabled && bench_load_ms < 0)
+    {
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        bench_load_ms = ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6 - bench_load_start;
+    }
 
     passnum++;
     Idle();

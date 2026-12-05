@@ -6,6 +6,7 @@
 #include <cstring>
 #include <csignal>
 #include <cctype>
+#include <ctime>
 #include <unistd.h>
 #include <libgen.h>
 #include <pwd.h>
@@ -27,6 +28,7 @@
 #define MINIMUM_REFRESH 0.05 // 50 ms = 20 Hz
 
 extern bool bench_enabled;
+extern double bench_load_start;
 extern void mainloop(void);
 extern void UpdateDisplay(void);
 extern void SetNeedsRedraw(void);
@@ -50,6 +52,11 @@ appdata AppData;
 
 int main(int argc, char **argv)
 {
+    // bench: load time is measured from here
+    struct timespec bench_ts;
+    clock_gettime(CLOCK_MONOTONIC, &bench_ts);
+    bench_load_start = bench_ts.tv_sec * 1000.0 + bench_ts.tv_nsec / 1e6;
+
     // Set up signal handlers
     signal(SIGINT, Terminate);
     signal(SIGTERM, Terminate);
